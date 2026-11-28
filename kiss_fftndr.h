@@ -22,7 +22,7 @@ typedef struct kiss_fftndr_state *kiss_fftndr_cfg;
 
 kiss_fftndr_cfg KISS_FFT_API kiss_fftndr_alloc(const int *dims,int ndims,int inverse_fft,void*mem,size_t*lenmem);
 /*
- dims[0] must be even
+ dims[0] may be even or odd (passed through to kiss_fftr)
 
  If you don't care to allocate space, use mem = lenmem = NULL 
 */

@@ -13,6 +13,8 @@ struct kiss_fftr_state{
     kiss_fft_cfg substate;
     kiss_fft_cpx * tmpbuf;
     kiss_fft_cpx * super_twiddles;
+    int ncfft;
+    int is_odd;
 #ifdef USE_SIMD
     void * pad;
 #endif
@@ -26,14 +28,15 @@ kiss_fftr_cfg kiss_fftr_alloc(int nfft,int inverse_fft,void * mem,size_t * lenme
     kiss_fftr_cfg st = NULL;
     size_t subsize = 0, memneeded;
 
-    if (nfft <= 0 || (nfft & 1)) {
-        KISS_FFT_ERROR("Real FFT optimization must be even and positive.");
+    if (nfft <= 0) {
+        KISS_FFT_ERROR("Real FFT optimization must be positive.");
         return NULL;
     }
-    nfft >>= 1;
+    int is_odd = nfft & 1;
+    int ncfft = (nfft + 1) >> 1;   /* ceil(nfft/2): complex FFT size */
 
-    kiss_fft_alloc (nfft, inverse_fft, NULL, &subsize);
-    memneeded = sizeof(struct kiss_fftr_state) + subsize + sizeof(kiss_fft_cpx) * ( (size_t)nfft * 3 / 2);
+    kiss_fft_alloc (ncfft, inverse_fft, NULL, &subsize);
+    memneeded = sizeof(struct kiss_fftr_state) + subsize + sizeof(kiss_fft_cpx) * ( (size_t)ncfft * 3 / 2);
 
     if (lenmem == NULL) {
         st = (kiss_fftr_cfg) KISS_FFT_MALLOC (memneeded);
@@ -47,12 +50,14 @@ kiss_fftr_cfg kiss_fftr_alloc(int nfft,int inverse_fft,void * mem,size_t * lenme
 
     st->substate = (kiss_fft_cfg) (st + 1); /*just beyond kiss_fftr_state struct */
     st->tmpbuf = (kiss_fft_cpx *) (((char *) st->substate) + subsize);
-    st->super_twiddles = st->tmpbuf + nfft;
-    kiss_fft_alloc(nfft, inverse_fft, st->substate, &subsize);
+    st->super_twiddles = st->tmpbuf + ncfft;
+    st->ncfft = ncfft;
+    st->is_odd = is_odd;
+    kiss_fft_alloc(ncfft, inverse_fft, st->substate, &subsize);
 
-    for (i = 0; i < nfft/2; ++i) {
+    for (i = 0; i < ncfft/2; ++i) {
         double phase =
-            -3.14159265358979323846264338327 * ((double) (i+1) / nfft + .5);
+            -3.14159265358979323846264338327 * ((double) (i+1) / ncfft + .5);
         if (inverse_fft)
             phase *= -1;
         kf_cexp (st->super_twiddles+i,phase);
@@ -71,7 +76,7 @@ void kiss_fftr(kiss_fftr_cfg st,const kiss_fft_scalar *timedata,kiss_fft_cpx *fr
         return;/* The caller did not call the correct function */
     }
 
-    ncfft = st->substate->nfft;
+    ncfft = st->ncfft;
 
     /*perform the parallel fft of two real signals packed in real,imag*/
     kiss_fft( st->substate , (const kiss_fft_cpx*)timedata, st->tmpbuf );
@@ -91,6 +96,10 @@ void kiss_fftr(kiss_fftr_cfg st,const kiss_fft_scalar *timedata,kiss_fft_cpx *fr
     CHECK_OVERFLOW_OP(tdc.r ,+, tdc.i);
     CHECK_OVERFLOW_OP(tdc.r ,-, tdc.i);
     freqdata[0].r = tdc.r + tdc.i;
+
+    if (st->is_odd) {
+        freqdata[0].i = tdc.r - tdc.i;
+    } else {
     freqdata[ncfft].r = tdc.r - tdc.i;
 #ifdef USE_SIMD
 #ifdef HAVE_LASX
@@ -105,6 +114,7 @@ void kiss_fftr(kiss_fftr_cfg st,const kiss_fft_scalar *timedata,kiss_fft_cpx *fr
 #else
     freqdata[ncfft].i = freqdata[0].i = 0;
 #endif
+    }
 
     for ( k=1;k <= ncfft/2 ; ++k ) {
         fpk    = st->tmpbuf[k];
@@ -134,10 +144,15 @@ void kiss_fftri(kiss_fftr_cfg st,const kiss_fft_cpx *freqdata,kiss_fft_scalar *t
         return;/* The caller did not call the correct function */
     }
 
-    ncfft = st->substate->nfft;
+    ncfft = st->ncfft;
 
-    st->tmpbuf[0].r = freqdata[0].r + freqdata[ncfft].r;
-    st->tmpbuf[0].i = freqdata[0].r - freqdata[ncfft].r;
+    if (st->is_odd) {
+        st->tmpbuf[0].r = freqdata[0].r + freqdata[0].i;
+        st->tmpbuf[0].i = freqdata[0].r - freqdata[0].i;
+    } else {
+        st->tmpbuf[0].r = freqdata[0].r + freqdata[ncfft].r;
+        st->tmpbuf[0].i = freqdata[0].r - freqdata[ncfft].r;
+    }
     C_FIXDIV(st->tmpbuf[0],2);
 
     for (k = 1; k <= ncfft / 2; ++k) {
@@ -168,4 +183,16 @@ void kiss_fftri(kiss_fftr_cfg st,const kiss_fft_cpx *freqdata,kiss_fft_scalar *t
 #endif
     }
     kiss_fft (st->substate, st->tmpbuf, (kiss_fft_cpx *) timedata);
+
+    /* For odd-length real FFT, the complex IFFT size is ncfft = (nfft+1)/2,
+     * so the roundtrip gain from the complex transform is 2*ncfft = nfft+1.
+     * Scale back to match the even-length convention of nfft * input. */
+    if (st->is_odd) {
+        kiss_fft_scalar scale = (kiss_fft_scalar)((double)st->ncfft * 2.0 - 1.0)
+                             / (kiss_fft_scalar)(st->ncfft * 2);
+        int i;
+        for (i = 0; i < st->ncfft * 2 - 1; i++) {
+            timedata[i] *= scale;
+        }
+    }
 }

@@ -28,7 +28,7 @@ typedef struct kiss_fftr_state *kiss_fftr_cfg;
 
 kiss_fftr_cfg KISS_FFT_API kiss_fftr_alloc(int nfft,int inverse_fft,void * mem, size_t * lenmem);
 /*
- nfft must be even
+ nfft may be even or odd.
 
  If you don't care to allocate space, use mem = lenmem = NULL 
 */
@@ -37,12 +37,16 @@ kiss_fftr_cfg KISS_FFT_API kiss_fftr_alloc(int nfft,int inverse_fft,void * mem, 
 void KISS_FFT_API kiss_fftr(kiss_fftr_cfg cfg,const kiss_fft_scalar *timedata,kiss_fft_cpx *freqdata);
 /*
  input timedata has nfft scalar points
- output freqdata has nfft/2+1 complex points
+ output freqdata has nfft/2+1 complex points.
+ For even nfft, the Nyquist bin is at freqdata[nfft/2] (real-only).
+ For odd  nfft, there is no separate Nyquist bin; the alternating-sum
+ component is stored in freqdata[0].i alongside the DC value in freqdata[0].r.
 */
 
 void KISS_FFT_API kiss_fftri(kiss_fftr_cfg cfg,const kiss_fft_cpx *freqdata,kiss_fft_scalar *timedata);
 /*
- input freqdata has  nfft/2+1 complex points
+ input freqdata has nfft/2+1 complex points,
+ using the same layout produced by kiss_fftr (including odd-length layout).
  output timedata has nfft scalar points
  For floating-point builds, a kiss_fftr / kiss_fftri round trip returns
  nfft times the input; divide timedata by nfft to recover the input.
