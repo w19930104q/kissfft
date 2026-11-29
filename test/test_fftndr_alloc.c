@@ -8,12 +8,13 @@
 
 /* Regression tests for kiss_fftndr_alloc / kiss_fftndr:
  *  1. valid even NxN sizes must not be rejected by the allocation size check
- *  2. an odd last dimension (unsupported by kiss_fftr) must make alloc fail
+ *  2. odd last dimension (now supported) must be accepted and pass roundtrip
  *  3. ndims == 1 must produce the same spectrum as kiss_fftr
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "kiss_fftndr.h"
 #include "kiss_fftr.h"
 
@@ -26,17 +27,17 @@ static void fail(const char *msg, int a, int b)
 }
 
 /* allocate through the caller-supplied-buffer path; returns NULL on failure */
-static kiss_fftndr_cfg alloc_ndr(const int *dims, int ndims, void **buf)
+static kiss_fftndr_cfg alloc_ndr(const int *dims, int ndims, int inverse_fft, void **buf)
 {
     size_t len = 0;
     *buf = NULL;
-    kiss_fftndr_alloc(dims, ndims, 0, NULL, &len);
+    kiss_fftndr_alloc(dims, ndims, inverse_fft, NULL, &len);
     if (len == 0 || len == (size_t)-1)
         return NULL;
     *buf = malloc(len);
     if (*buf == NULL)
         return NULL;
-    return kiss_fftndr_alloc(dims, ndims, 0, *buf, &len);
+    return kiss_fftndr_alloc(dims, ndims, inverse_fft, *buf, &len);
 }
 
 static void test_valid_sizes_accepted(void)
@@ -47,7 +48,7 @@ static void test_valid_sizes_accepted(void)
         void *buf;
         dims[0] = n;
         dims[1] = n;
-        if (alloc_ndr(dims, 2, &buf) == NULL) {
+        if (alloc_ndr(dims, 2, 0, &buf) == NULL) {
             if (!first)
                 first = n;
             ++rejected;
@@ -60,13 +61,54 @@ static void test_valid_sizes_accepted(void)
     }
 }
 
-static void test_odd_last_dim_rejected(void)
+static void test_odd_last_dim_accepted(void)
 {
-    int dims[2] = {4, 5};
-    void *buf;
-    if (alloc_ndr(dims, 2, &buf) != NULL)
-        fail("kiss_fftndr_alloc accepted an odd last dimension", dims[0], dims[1]);
-    free(buf);
+    /* Odd last dimension is now supported by kiss_fftr.
+     * Verify that kiss_fftndr accepts it and produces a correct roundtrip
+     * (roundtrip scaling = product of all dimensions). */
+    int dims[2] = {3, 17};
+    int total_samples = dims[0] * dims[1];
+    void *buf_fwd = NULL, *buf_inv = NULL;
+    kiss_fftndr_cfg ndr = alloc_ndr(dims, 2, 0, &buf_fwd);
+    if (ndr == NULL) {
+        fail("kiss_fftndr_alloc rejected an odd last dimension", dims[0], dims[1]);
+        return;
+    }
+
+    kiss_fftndr_cfg ndri = alloc_ndr(dims, 2, 1, &buf_inv);
+    if (ndri == NULL) {
+        fail("kiss_fftndr_alloc inverse failed for odd last dim", dims[0], dims[1]);
+        free(buf_fwd);
+        return;
+    }
+
+    kiss_fft_scalar *in = (kiss_fft_scalar*) calloc(total_samples, sizeof(kiss_fft_scalar));
+    kiss_fft_scalar *out = (kiss_fft_scalar*) calloc(total_samples, sizeof(kiss_fft_scalar));
+    int nrbins = (dims[1] + 1) / 2 + 1;
+    kiss_fft_cpx *freq = (kiss_fft_cpx*) calloc(dims[0] * nrbins, sizeof(kiss_fft_cpx));
+
+    int k;
+    for (k = 0; k < total_samples; ++k)
+        in[k] = (kiss_fft_scalar)(k + 1);
+
+    kiss_fftndr(ndr, in, freq);
+    kiss_fftndri(ndri, freq, out);
+
+    /* Roundtrip product = dims[0] * dims[1] * ... */
+    double scale = (double)total_samples;
+    double max_err = 0;
+    for (k = 0; k < total_samples; ++k) {
+        double expected = (double)in[k] * scale;
+        double err = fabs((double)out[k] - expected);
+        if (err > max_err) max_err = err;
+    }
+    if (max_err > 1e-4 * scale) {
+        printf("  odd last dim roundtrip max_err=%.2e\n", max_err);
+        fail("kiss_fftndr odd last dim roundtrip error", dims[0], dims[1]);
+    }
+
+    free(freq); free(out); free(in);
+    free(buf_fwd); free(buf_inv);
 }
 
 /* the inner kiss_fftnd counts dims[0..ndims-2] in an int: a product above INT_MAX
@@ -95,7 +137,7 @@ static void test_one_dimension_matches_fftr(void)
     for (k = 0; k < N; ++k)
         in[k] = (kiss_fft_scalar)(100 * (k + 1));
 
-    ndr = alloc_ndr(dims, 1, &buf);
+    ndr = alloc_ndr(dims, 1, 0, &buf);
     r = kiss_fftr_alloc(N, 0, NULL, NULL);
     if (ndr == NULL || r == NULL) {
         fail("allocation failed for ndims == 1", N, 0);
@@ -114,7 +156,7 @@ static void test_one_dimension_matches_fftr(void)
 int main(void)
 {
     test_valid_sizes_accepted();
-    test_odd_last_dim_rejected();
+    test_odd_last_dim_accepted();
     test_int_overflow_rejected();
 #ifndef USE_SIMD
     test_one_dimension_matches_fftr();
