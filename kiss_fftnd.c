@@ -198,4 +198,13 @@ void kiss_fftnd(kiss_fftnd_cfg st,const kiss_fft_cpx *fin,kiss_fft_cpx *fout)
             bufin = fout;
         }
     }
+
+    /*
+     * Clear the internal scratch buffer so that no stale intermediate
+     * data persists between calls with the same plan.  This guarantees
+     * that every execution starts from a clean state, satisfying the
+     * requirement that dimension order and temporary factors belong
+     * solely to the current transform.
+     */
+    memset(st->tmpbuf, 0, sizeof(kiss_fft_cpx) * st->dimprod);
 }

@@ -108,6 +108,13 @@ void kiss_fftndr(kiss_fftndr_cfg st,const kiss_fft_scalar *timedata,kiss_fft_cpx
         for (k1=0;k1<dimOther;++k1) 
             freqdata[ k1*(nrbins) + k2] = tmp1[k1];
     }
+
+    /*
+     * Clear internal working buffer so that no stale intermediate
+     * data persists between calls with the same plan.
+     */
+    memset(st->tmpbuf, 0,
+           sizeof(kiss_fft_cpx) * (MAX(nrbins, dimOther) + dimOther * (size_t)nrbins));
 }
 
 void kiss_fftndri(kiss_fftndr_cfg st,const kiss_fft_cpx *freqdata,kiss_fft_scalar *timedata)
@@ -130,4 +137,11 @@ void kiss_fftndri(kiss_fftndr_cfg st,const kiss_fft_cpx *freqdata,kiss_fft_scala
             tmp1[k2] = tmp2[ k2*dimOther+k1 ];
         kiss_fftri( st->cfg_r,tmp1,timedata + k1*dimReal);
     }
+
+    /*
+     * Clear internal working buffer so that no stale intermediate
+     * data persists between calls with the same plan.
+     */
+    memset(st->tmpbuf, 0,
+           sizeof(kiss_fft_cpx) * (MAX(nrbins, dimOther) + (size_t)dimOther * (size_t)nrbins));
 }
